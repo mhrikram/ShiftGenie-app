@@ -6,10 +6,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.view.View
 import android.webkit.CookieManager
@@ -17,11 +20,15 @@ import android.webkit.DownloadListener
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -49,6 +56,21 @@ import java.util.Locale
  * login / email verification) run on the live site inside this WebView.
  * Nothing is re-implemented natively.
  *
+ * v1.0.1 fixes (the v1.0.0 app would not open after install on the owner's
+ * phone and its logo looked scratched):
+ *  1. Splash: the windowSplashScreenAnimatedIcon legacy PNG is gone
+ *     (themes.xml) and the activity now switches to the normal theme
+ *     before super.onCreate(). The launcher icon is an adaptive icon
+ *     (mipmap-anydpi-v26) so Android 12+ no longer circle-crops a
+ *     full-bleed square PNG.
+ *  2. Ads are initialised LAZILY, off the launch path — first page load
+ *     (or 4s after launch as a backstop) — each SDK in its own try/catch.
+ *     An ad SDK failure can never kill onCreate any more.
+ *  3. A failed page load now shows a native retry screen instead of a
+ *     blank dead screen.
+ *  4. minSdk 19 (Android 4.4): every API-21+/24+ call is guarded with a
+ *     Build.VERSION.SDK_INT check (see the LOLLIPOP / N guards below).
+ *
  * ADS — SWAP THESE THREE IDs LATER (user will send the real ones):
  *   1. AdMob App ID      -> AndroidManifest.xml  (meta-data APPLICATION_ID)
  *   2. ADMOB_BANNER_UNIT_ID below  -> real AdMob banner unit ID
@@ -71,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var adContainer: FrameLayout
     private lateinit var admobBanner: AdMobAdView
+    private lateinit var errorView: LinearLayout
     private var metaBanner: MetaAdView? = null
 
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
@@ -79,20 +102,46 @@ class MainActivity : AppCompatActivity() {
     private val fileChooserRequestCode = 1001
     private val cameraPermissionRequestCode = 1002
 
+    // Ads are lazy: only initialised once, after the page starts loading.
+    private var adsInitScheduled = false
+    private var adsInitialized = false
+    // True while the current main-frame load has failed (drives the retry screen).
+    private var loadFailed = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        // v1.0.1: leave the navy splash theme BEFORE super.onCreate, so the
+        // activity runs under the normal theme from the first frame.
+        // (v1.0.0 never switched themes — the activity stayed on the splash theme.)
+        setTheme(R.style.Theme_ShiftGenie)
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        webView = findViewById(R.id.webView)
-        swipeRefresh = findViewById(R.id.swipeRefresh)
-        adContainer = findViewById(R.id.adContainer)
-        admobBanner = findViewById(R.id.admobBanner)
+        errorView = findViewById(R.id.errorView)
+        findViewById<Button>(R.id.retryButton).setOnClickListener {
+            hideError()
+            if (::webView.isInitialized) webView.reload()
+        }
 
-        setupWebView()
-        setupAds()
+        try {
+            webView = findViewById(R.id.webView)
+            swipeRefresh = findViewById(R.id.swipeRefresh)
+            adContainer = findViewById(R.id.adContainer)
+            admobBanner = findViewById(R.id.admobBanner)
 
-        swipeRefresh.setOnRefreshListener { webView.reload() }
-        if (savedInstanceState == null) webView.loadUrl(SITE_URL)
+            setupWebView()
+            swipeRefresh.setOnRefreshListener {
+                if (::webView.isInitialized) webView.reload()
+            }
+            if (savedInstanceState == null) webView.loadUrl(SITE_URL)
+        } catch (_: Exception) {
+            // WebView itself failed to initialise (missing/outdated system
+            // WebView on the device): show the retry screen, never crash.
+            showError()
+        }
+
+        // Ads are NOT initialised here any more (v1.0.0 did it synchronously
+        // in onCreate). They start lazily, off the critical launch path.
+        scheduleAdsInit()
     }
 
     // ------------------------------------------------------------------ WebView
@@ -109,45 +158,80 @@ class MainActivity : AppCompatActivity() {
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.cacheMode = WebSettings.LOAD_DEFAULT
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        // setMixedContentMode exists only on API 21+ (minSdk is 19).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        }
 
         // Cookies must persist: session cookie + 30-day "Remember me" cookie.
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(webView, true)
+        // setAcceptThirdPartyCookies exists only on API 21+ (minSdk is 19).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            cookieManager.setAcceptThirdPartyCookies(webView, true)
+        }
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView, request: WebResourceRequest
             ): Boolean {
-                val url = request.url.toString()
-                return when {
-                    url.startsWith("mailto:") || url.startsWith("tel:") -> {
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        } catch (_: ActivityNotFoundException) {
-                        }
-                        true
-                    }
-                    url.startsWith("http://") || url.startsWith("https://") -> false // stay in-app
-                    else -> {
-                        try {
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        } catch (_: ActivityNotFoundException) {
-                        }
-                        true
-                    }
-                }
+                return handleExternalUrl(request.url.toString())
+            }
+
+            // API < 24 calls this overload instead of the WebResourceRequest one.
+            @Suppress("DEPRECATION")
+            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+                return handleExternalUrl(url)
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                loadFailed = false
+                hideError()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 swipeRefresh.isRefreshing = false
                 CookieManager.getInstance().flush()
+                if (!loadFailed) hideError()
+                // First successful page load: safe moment to start ads.
+                initAdsOnce()
+            }
+
+            // API 23+ error callback (main frame only — sub-resource errors
+            // such as a failed image must NOT blank the whole app).
+            override fun onReceivedError(
+                view: WebView, request: WebResourceRequest, error: WebResourceError
+            ) {
+                if (isMainFrame(request)) {
+                    loadFailed = true
+                    showError()
+                }
+            }
+
+            // Pre-API-23 error callback (called on Android 4.4–6.0 instead).
+            @Suppress("DEPRECATION")
+            override fun onReceivedError(
+                view: WebView, errorCode: Int, description: String?, failingUrl: String?
+            ) {
+                loadFailed = true
+                showError()
+            }
+
+            // API 23+ HTTP error callback (e.g. 404 / 500 from the server).
+            override fun onReceivedHttpError(
+                view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse
+            ) {
+                if (isMainFrame(request) && errorResponse.statusCode >= 400) {
+                    loadFailed = true
+                    showError()
+                }
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
             // File upload: camera + gallery/file picker (photo import on the site).
+            // onShowFileChooser exists only on API 21+; on Android 4.4 the
+            // site's upload button simply does nothing (documented limit).
             override fun onShowFileChooser(
                 view: WebView,
                 callback: ValueCallback<Array<Uri>>,
@@ -190,12 +274,58 @@ class MainActivity : AppCompatActivity() {
                 dm.enqueue(request)
             } catch (_: Exception) {
                 // Fall back to opening the URL externally if DownloadManager fails.
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (_: ActivityNotFoundException) {
-                }
+                openExternal(url)
             }
         })
+    }
+
+    /** Main-frame check that also works on API 23, where
+     *  WebResourceRequest.isForMainFrame() does not exist yet (API 24+):
+     *  fall back to matching the request host against the site host. */
+    private fun isMainFrame(request: WebResourceRequest): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            request.isForMainFrame
+        } else {
+            request.url.host == Uri.parse(SITE_URL).host
+        }
+    }
+
+    private fun handleExternalUrl(url: String): Boolean {
+        return when {
+            url.startsWith("mailto:") || url.startsWith("tel:") -> {
+                openExternal(url)
+                true
+            }
+            url.startsWith("http://") || url.startsWith("https://") -> false // stay in-app
+            else -> {
+                openExternal(url)
+                true
+            }
+        }
+    }
+
+    private fun openExternal(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+
+    private fun showError() {
+        try {
+            if (::swipeRefresh.isInitialized) swipeRefresh.visibility = View.GONE
+            errorView.visibility = View.VISIBLE
+            if (::swipeRefresh.isInitialized) swipeRefresh.isRefreshing = false
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun hideError() {
+        try {
+            errorView.visibility = View.GONE
+            if (::swipeRefresh.isInitialized) swipeRefresh.visibility = View.VISIBLE
+        } catch (_: Exception) {
+        }
     }
 
     private fun launchFileChooser(params: WebChromeClient.FileChooserParams) {
@@ -216,7 +346,8 @@ class MainActivity : AppCompatActivity() {
         val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = params.acceptTypes.firstOrNull()?.takeIf { it.isNotEmpty() } ?: "image/*"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+            // EXTRA_MIME_TYPES exists only on API 19+ (our minSdk), guard anyway.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 putExtra(Intent.EXTRA_MIME_TYPES, params.acceptTypes)
             }
         }
@@ -258,7 +389,23 @@ class MainActivity : AppCompatActivity() {
     // ONE bottom banner slot. AdMob loads first; if it fails, Meta Audience
     // Network loads into the SAME slot. Never two banners at once, and the
     // slot stays hidden (WebView full height) if neither network loads.
-    private fun setupAds() {
+    //
+    // v1.0.1: initialisation is LAZY and off the launch path. v1.0.0 called
+    // MobileAds.initialize + AudienceNetworkAds.initialize synchronously in
+    // onCreate — if either SDK stalled or threw during launch, the app
+    // could hang or die before the WebView ever appeared. Now ads start
+    // only after the first page finishes loading, with a 4-second backstop
+    // in case the page load itself stalls, and every step is isolated in
+    // its own try/catch so an ad failure can never kill the app.
+    private fun scheduleAdsInit() {
+        if (adsInitScheduled) return
+        adsInitScheduled = true
+        Handler(Looper.getMainLooper()).postDelayed({ initAdsOnce() }, 4000)
+    }
+
+    private fun initAdsOnce() {
+        if (adsInitialized) return
+        adsInitialized = true
         try {
             MobileAds.initialize(this) {}
         } catch (_: Exception) {
@@ -267,14 +414,29 @@ class MainActivity : AppCompatActivity() {
             AudienceNetworkAds.initialize(this)
         } catch (_: Exception) {
         }
-        loadAdMobBanner()
+        try {
+            loadAdMobBanner()
+        } catch (_: Exception) {
+            try {
+                loadMetaBanner()
+            } catch (_: Exception) {
+                try {
+                    if (::adContainer.isInitialized) adContainer.visibility = View.GONE
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     private fun loadAdMobBanner() {
+        if (!::admobBanner.isInitialized || !::adContainer.isInitialized) return
         admobBanner.adUnitId = ADMOB_BANNER_UNIT_ID
         admobBanner.adListener = object : AdMobListener() {
             override fun onAdLoaded() {
-                metaBanner?.destroy()
+                try {
+                    metaBanner?.destroy()
+                } catch (_: Exception) {
+                }
                 metaBanner = null
                 adContainer.visibility = View.VISIBLE
                 admobBanner.visibility = View.VISIBLE
@@ -293,6 +455,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadMetaBanner() {
+        if (!::adContainer.isInitialized) return
         try {
             val meta = MetaAdView(this, META_PLACEMENT_ID, AdSize.BANNER_HEIGHT_50)
             metaBanner = meta
@@ -300,7 +463,7 @@ class MainActivity : AppCompatActivity() {
             // must be passed via buildLoadAdConfig().withAdListener(...).
             val listener = object : AdListener {
                 override fun onAdLoaded(ad: Ad) {
-                    admobBanner.visibility = View.GONE
+                    if (::admobBanner.isInitialized) admobBanner.visibility = View.GONE
                     adContainer.visibility = View.VISIBLE
                 }
 
@@ -316,36 +479,60 @@ class MainActivity : AppCompatActivity() {
             adContainer.addView(meta)
             meta.loadAd(meta.buildLoadAdConfig().withAdListener(listener).build())
         } catch (_: Exception) {
-            adContainer.visibility = View.GONE
+            try {
+                adContainer.visibility = View.GONE
+            } catch (_: Exception) {
+            }
         }
     }
 
     // ------------------------------------------------------------------ Lifecycle
     override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
+        else super.onBackPressed()
     }
 
     override fun onPause() {
         super.onPause()
-        webView.onPause()
-        CookieManager.getInstance().flush()
+        if (::webView.isInitialized) {
+            try {
+                webView.onPause()
+            } catch (_: Exception) {
+            }
+        }
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Exception) {
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        webView.onResume()
+        if (::webView.isInitialized) {
+            try {
+                webView.onResume()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     override fun onDestroy() {
-        try {
-            admobBanner.destroy()
-        } catch (_: Exception) {
+        if (::admobBanner.isInitialized) {
+            try {
+                admobBanner.destroy()
+            } catch (_: Exception) {
+            }
         }
         try {
             metaBanner?.destroy()
         } catch (_: Exception) {
         }
-        webView.destroy()
+        if (::webView.isInitialized) {
+            try {
+                webView.destroy()
+            } catch (_: Exception) {
+            }
+        }
         super.onDestroy()
     }
 }
