@@ -90,12 +90,17 @@
             android:textSize="11sp"
             android:maxLines="2" />
 
+        <!-- v1.0.4: NO ads:adUnitId here. The ad unit ID is set EXACTLY ONCE
+             in MainActivity.kt (ADMOB_BANNER_UNIT_ID). AdView.setAdUnitId()
+             throws IllegalStateException if the ID was already set, and
+             XML inflation already sets it — so the old XML + code double-set
+             threw on every load and AdMob was never even attempted
+             ("AdMob not tried" in v1.0.3). Do NOT re-add adUnitId here. -->
         <com.google.android.gms.ads.AdView
             android:id="@+id/admobBanner"
             android:layout_width="match_parent"
             android:layout_height="50dp"
             android:visibility="visible"
-            ads:adSize="BANNER"
-            ads:adUnitId="ca-app-pub-3940256099942544/6300978111" />
+            ads:adSize="BANNER" />
     </FrameLayout>
 </LinearLayout>
