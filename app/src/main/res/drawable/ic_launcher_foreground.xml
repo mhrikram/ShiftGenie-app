@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive-icon foreground (v1.0.1): the clock artwork ONLY, on a
+     transparent background. The navy tile is the icon BACKGROUND
+     (ic_launcher.xml), so the system can mask/scale the icon for the
+     launcher and the Android 12+ splash circle without cutting the clock.
+     Artwork stays inside the 66dp safe zone of the 108dp viewport
+     (clock radius 30dp), so circle / squircle / rounded-square masks
+     never clip the white ring or the hands. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Orange clock face -->
+    <path
+        android:fillColor="#F97316"
+        android:pathData="M54,24a30,30 0 1,0 0.1,0z" />
+    <!-- White ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:pathData="M54,24a30,30 0 1,0 0.1,0z" />
+    <!-- Hands: up, then right (round caps) -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M54,54 L54,34" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M54,54 L73,54" />
+    <!-- Centre dot -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,50.5a3.5,3.5 0 1,0 0.1,0z" />
+</vector>
