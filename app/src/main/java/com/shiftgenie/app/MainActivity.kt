@@ -296,23 +296,25 @@ class MainActivity : AppCompatActivity() {
         try {
             val meta = MetaAdView(this, META_PLACEMENT_ID, AdSize.BANNER_HEIGHT_50)
             metaBanner = meta
-            meta.setAdListener(object : AdListener {
+            // NOTE: Meta SDK 5.6+ removed AdView.setAdListener(); the listener
+            // must be passed via buildLoadAdConfig().withAdListener(...).
+            val listener = object : AdListener {
                 override fun onAdLoaded(ad: Ad) {
                     admobBanner.visibility = View.GONE
                     adContainer.visibility = View.VISIBLE
                 }
 
-                override fun onError(ad: Ad, error: AdError) {
+                override fun onError(ad: Ad?, error: AdError?) {
                     adContainer.visibility = View.GONE
                 }
 
                 override fun onAdClicked(ad: Ad) {}
                 override fun onLoggingImpression(ad: Ad) {}
-            })
+            }
             // Replace any previous Meta view so the slot holds exactly one banner.
             adContainer.removeView(meta)
             adContainer.addView(meta)
-            meta.loadAd()
+            meta.loadAd(meta.buildLoadAdConfig().withAdListener(listener).build())
         } catch (_: Exception) {
             adContainer.visibility = View.GONE
         }
