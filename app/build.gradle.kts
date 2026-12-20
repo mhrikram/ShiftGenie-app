@@ -11,15 +11,21 @@ android {
         applicationId = "com.shiftgenie.app"
         minSdk = 21
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
     }
 
     signingConfigs {
         getByName("debug") {
-            // Debug keystore signing so assembleRelease produces an installable
-            // APK without a Play Store release keystore. NOT Play-Store signed.
-            storeFile = file("${System.getProperty("user.home")}/.android/debug.keystore")
+            // ONE FIXED debug keystore, committed as app/debug.keystore
+            // (v1.0.3). Earlier builds generated a fresh keystore on every CI
+            // run, so every version had a different signature and Android
+            // refused to install an update over the previous version
+            // ("App not installed"). This single committed keystore is shared
+            // by all future builds, so updates install in place. It is the
+            // standard Android debug/test key (storepass/keypass "android"),
+            // NOT a production/Play release key — never use it for Play Store.
+            storeFile = file("debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
