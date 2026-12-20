@@ -21,19 +21,10 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # The release build is signed with the debug keystore (see
-      # app/build.gradle.kts). CI runners have no ~/.android/debug.keystore,
-      # so create one here; without it :app:validateSigningRelease fails.
-      - name: Create debug keystore
-        run: |
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            keytool -genkey -v -keystore ~/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
+      # The release build is signed with the ONE fixed debug keystore
+      # committed as app/debug.keystore (v1.0.3). Do NOT generate a new
+      # keystore here: every fresh keystore has a different signature, and
+      # Android then refuses to install the update over the previous version.
       - name: Build release APK
         run: ./gradlew assembleRelease --stacktrace
 
