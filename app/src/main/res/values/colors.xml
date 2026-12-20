@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand colours (approx. site palette: dark navy + vivid orange).
+         These are the app chrome colours; not claimed to be the site's exact hexes. -->
+    <color name="navy">#16283F</color>
+    <color name="orange">#F97316</color>
+    <color name="white">#FFFFFF</color>
+    <color name="splash_navy">#16283F</color>
+    <color name="background_light">#F1F5F9</color>
+</resources>
