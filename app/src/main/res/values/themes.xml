@@ -7,11 +7,18 @@
         <item name="android:windowBackground">@color/white</item>
     </style>
 
-    <!-- Splash: navy background; the system splash icon is the launcher icon
-         (navy tile + orange clock). Shown while the WebView loads. -->
+    <!-- Splash theme (v1.0.1 fix): plain navy background ONLY.
+         v1.0.0 set android:windowSplashScreenAnimatedIcon to the legacy
+         full-bleed mipmap PNG. On Android 12+ the system crops the splash
+         icon into a circle, which cut the orange clock's white ring and
+         made the logo look "scratched" — and the splash theme was never
+         switched off in MainActivity. The windowSplashScreen* icon
+         attributes are REMOVED here on purpose. Android 12+ now shows the
+         adaptive launcher icon (mipmap-anydpi-v26) on the navy splash
+         background, which renders correctly inside the circle mask.
+         MainActivity switches to Theme.ShiftGenie before super.onCreate(). -->
     <style name="Theme.ShiftGenie.Splash" parent="Theme.ShiftGenie">
         <item name="android:windowSplashScreenBackground">@color/splash_navy</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="android:windowSplashScreenAnimationDuration">800</item>
+        <item name="android:windowBackground">@color/splash_navy</item>
     </style>
 </resources>
