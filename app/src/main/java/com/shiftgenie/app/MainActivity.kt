@@ -68,8 +68,11 @@ import java.util.Locale
  *     An ad SDK failure can never kill onCreate any more.
  *  3. A failed page load now shows a native retry screen instead of a
  *     blank dead screen.
- *  4. minSdk 19 (Android 4.4): every API-21+/24+ call is guarded with a
- *     Build.VERSION.SDK_INT check (see the LOLLIPOP / N guards below).
+ *  4. minSdk 21 (Android 5.0 Lollipop): minSdk 19 was tried first, but the
+ *     build's manifest merger rejected it — androidx.appcompat:appcompat
+ *     1.7.0 (appcompat-resources) declares minSdk 21, so 21 is the floor
+ *     any current AppCompat version allows. Every API-24+ call is still
+ *     guarded with a Build.VERSION.SDK_INT check (see the N guards below).
  *
  * ADS — SWAP THESE THREE IDs LATER (user will send the real ones):
  *   1. AdMob App ID      -> AndroidManifest.xml  (meta-data APPLICATION_ID)
@@ -158,7 +161,7 @@ class MainActivity : AppCompatActivity() {
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
         settings.cacheMode = WebSettings.LOAD_DEFAULT
-        // setMixedContentMode exists only on API 21+ (minSdk is 19).
+        // setMixedContentMode exists only on API 21+ (= our minSdk, guarded anyway).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
@@ -166,7 +169,7 @@ class MainActivity : AppCompatActivity() {
         // Cookies must persist: session cookie + 30-day "Remember me" cookie.
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
-        // setAcceptThirdPartyCookies exists only on API 21+ (minSdk is 19).
+        // setAcceptThirdPartyCookies exists only on API 21+ (= our minSdk, guarded anyway).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             cookieManager.setAcceptThirdPartyCookies(webView, true)
         }
@@ -208,7 +211,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Pre-API-23 error callback (called on Android 4.4–6.0 instead).
+            // Pre-API-23 error callback (called on Android 5.0–6.0 instead).
             @Suppress("DEPRECATION")
             override fun onReceivedError(
                 view: WebView, errorCode: Int, description: String?, failingUrl: String?
@@ -230,8 +233,7 @@ class MainActivity : AppCompatActivity() {
 
         webView.webChromeClient = object : WebChromeClient() {
             // File upload: camera + gallery/file picker (photo import on the site).
-            // onShowFileChooser exists only on API 21+; on Android 4.4 the
-            // site's upload button simply does nothing (documented limit).
+            // onShowFileChooser exists on API 21+, which is our minSdk.
             override fun onShowFileChooser(
                 view: WebView,
                 callback: ValueCallback<Array<Uri>>,
