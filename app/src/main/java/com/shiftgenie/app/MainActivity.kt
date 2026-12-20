@@ -29,6 +29,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -74,6 +75,23 @@ import java.util.Locale
  *     any current AppCompat version allows. Every API-24+ call is still
  *     guarded with a Build.VERSION.SDK_INT check (see the N guards below).
  *
+ * v1.0.2 fixes (v1.0.1 opened fine but NO ad ever showed at the bottom):
+ *  1. The ad slot was visibility=gone (and the AdView inside it also gone),
+ *     only becoming visible in onAdLoaded(). A failed load therefore looked
+ *     like no ad space at all. The slot is now ALWAYS visible, fixed 50dp,
+ *     light-grey, with a centred "Advertisement" placeholder behind the ad
+ *     views — the owner can SEE the space even when no ad fills.
+ *  2. MobileAds.initialize() was called with an empty callback and loadAd()
+ *     fired immediately, without waiting for init-complete and with no
+ *     retry. Now loadAd() waits for onInitializationComplete (with a 3s
+ *     backstop), the AdView is VISIBLE with a fixed 50dp height before
+ *     loading so it has a measurable size, and a failed load retries up to
+ *     3 times before falling back to Meta.
+ *  3. If Meta also fails, the slot is NOT hidden: the placeholder stays
+ *     visible and shows the failure reason ("Ad not loaded: AdMob <code>,
+ *     Meta <error>") so the exact error can be screenshotted/diagnosed.
+ *     Diagnostic text is for this test build only.
+ *
  * ADS — SWAP THESE THREE IDs LATER (user will send the real ones):
  *   1. AdMob App ID      -> AndroidManifest.xml  (meta-data APPLICATION_ID)
  *   2. ADMOB_BANNER_UNIT_ID below  -> real AdMob banner unit ID
@@ -96,6 +114,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var adContainer: FrameLayout
     private lateinit var admobBanner: AdMobAdView
+    private lateinit var adPlaceholder: TextView
     private lateinit var errorView: LinearLayout
     private var metaBanner: MetaAdView? = null
 
@@ -108,6 +127,12 @@ class MainActivity : AppCompatActivity() {
     // Ads are lazy: only initialised once, after the page starts loading.
     private var adsInitScheduled = false
     private var adsInitialized = false
+    // v1.0.2: init/load state + last failure reasons (shown in the slot).
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var admobLoadStarted = false
+    private var admobRetryCount = 0
+    private var lastAdMobError: String? = null
+    private var lastMetaError: String? = null
     // True while the current main-frame load has failed (drives the retry screen).
     private var loadFailed = false
 
@@ -130,6 +155,7 @@ class MainActivity : AppCompatActivity() {
             swipeRefresh = findViewById(R.id.swipeRefresh)
             adContainer = findViewById(R.id.adContainer)
             admobBanner = findViewById(R.id.admobBanner)
+            adPlaceholder = findViewById(R.id.adPlaceholder)
 
             setupWebView()
             swipeRefresh.setOnRefreshListener {
@@ -402,51 +428,110 @@ class MainActivity : AppCompatActivity() {
     private fun scheduleAdsInit() {
         if (adsInitScheduled) return
         adsInitScheduled = true
-        Handler(Looper.getMainLooper()).postDelayed({ initAdsOnce() }, 4000)
+        mainHandler.postDelayed({ initAdsOnce() }, 4000)
     }
 
+    // v1.0.2: wait for MobileAds init-complete before the first loadAd().
+    // v1.0.1 called initialize() with an empty callback and fired loadAd()
+    // immediately — the SDK may not have been ready, and there was no
+    // retry, so a single failed load left the slot empty forever.
     private fun initAdsOnce() {
         if (adsInitialized) return
         adsInitialized = true
-        try {
-            MobileAds.initialize(this) {}
-        } catch (_: Exception) {
-        }
+        showAdPlaceholder("Advertisement \u2014 loading\u2026")
         try {
             AudienceNetworkAds.initialize(this)
         } catch (_: Exception) {
         }
+        try {
+            MobileAds.initialize(this) {
+                // Init complete: now the SDK is ready to serve a test ad.
+                startAdMobLoad()
+            }
+            // Backstop: if the init callback never fires, still try loading
+            // after 3s rather than leaving the slot on "loading" forever.
+            mainHandler.postDelayed({ startAdMobLoad() }, 3000)
+        } catch (_: Exception) {
+            startAdMobLoad()
+        }
+    }
+
+    private fun startAdMobLoad() {
+        if (admobLoadStarted) return
+        admobLoadStarted = true
         try {
             loadAdMobBanner()
         } catch (_: Exception) {
             try {
                 loadMetaBanner()
             } catch (_: Exception) {
-                try {
-                    if (::adContainer.isInitialized) adContainer.visibility = View.GONE
-                } catch (_: Exception) {
-                }
+                showAdDiagnostic()
             }
         }
     }
 
+    private fun showAdPlaceholder(text: String) {
+        try {
+            if (::adContainer.isInitialized) adContainer.visibility = View.VISIBLE
+            if (::adPlaceholder.isInitialized) {
+                adPlaceholder.visibility = View.VISIBLE
+                adPlaceholder.text = text
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    // Diagnostic text for this test build only: shows the exact failure
+    // reasons in the slot so they can be screenshotted and diagnosed.
+    // The slot is NEVER hidden in v1.0.2, even when both networks fail.
+    private fun showAdDiagnostic() {
+        val admob = lastAdMobError ?: "not tried"
+        val meta = lastMetaError ?: "not tried"
+        showAdPlaceholder("Ad not loaded: AdMob $admob, Meta $meta")
+    }
+
     private fun loadAdMobBanner() {
         if (!::admobBanner.isInitialized || !::adContainer.isInitialized) return
+        // v1.0.2: the AdView must be VISIBLE with a fixed size BEFORE
+        // loadAd() so it has a measurable size to fill. In v1.0.1 it (and
+        // its parent) were GONE at load time.
+        adContainer.visibility = View.VISIBLE
+        admobBanner.visibility = View.VISIBLE
+        showAdPlaceholder("Advertisement \u2014 loading\u2026")
         admobBanner.adUnitId = ADMOB_BANNER_UNIT_ID
         admobBanner.adListener = object : AdMobListener() {
             override fun onAdLoaded() {
                 try {
-                    metaBanner?.destroy()
+                    val oldMeta = metaBanner
+                    metaBanner = null
+                    oldMeta?.let {
+                        try { adContainer.removeView(it) } catch (_: Exception) {}
+                        try { it.destroy() } catch (_: Exception) {}
+                    }
                 } catch (_: Exception) {
                 }
-                metaBanner = null
                 adContainer.visibility = View.VISIBLE
                 admobBanner.visibility = View.VISIBLE
+                if (::adPlaceholder.isInitialized) adPlaceholder.visibility = View.GONE
             }
 
             override fun onAdFailedToLoad(error: LoadAdError) {
+                lastAdMobError = "${error.code}: ${error.message}"
                 admobBanner.visibility = View.GONE
-                loadMetaBanner() // fallback to Facebook/Meta in the same slot
+                // Retry up to 3 times, a few seconds apart, before Meta.
+                if (admobRetryCount < 3) {
+                    admobRetryCount++
+                    showAdPlaceholder("Advertisement \u2014 retrying ($admobRetryCount/3)\u2026")
+                    mainHandler.postDelayed({
+                        try {
+                            admobBanner.loadAd(AdRequest.Builder().build())
+                        } catch (_: Exception) {
+                            loadMetaBanner()
+                        }
+                    }, 3000)
+                } else {
+                    loadMetaBanner() // fallback to Facebook/Meta in the same slot
+                }
             }
         }
         try {
@@ -467,10 +552,25 @@ class MainActivity : AppCompatActivity() {
                 override fun onAdLoaded(ad: Ad) {
                     if (::admobBanner.isInitialized) admobBanner.visibility = View.GONE
                     adContainer.visibility = View.VISIBLE
+                    if (::adPlaceholder.isInitialized) adPlaceholder.visibility = View.GONE
                 }
 
                 override fun onError(ad: Ad?, error: AdError?) {
-                    adContainer.visibility = View.GONE
+                    lastMetaError = if (error != null) {
+                        "${error.errorCode}: ${error.errorMessage}"
+                    } else {
+                        "unknown error"
+                    }
+                    try {
+                        meta.destroy()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        adContainer.removeView(meta)
+                    } catch (_: Exception) {
+                    }
+                    metaBanner = null
+                    showAdDiagnostic()
                 }
 
                 override fun onAdClicked(ad: Ad) {}
@@ -481,10 +581,8 @@ class MainActivity : AppCompatActivity() {
             adContainer.addView(meta)
             meta.loadAd(meta.buildLoadAdConfig().withAdListener(listener).build())
         } catch (_: Exception) {
-            try {
-                adContainer.visibility = View.GONE
-            } catch (_: Exception) {
-            }
+            lastMetaError = "init/load exception"
+            showAdDiagnostic()
         }
     }
 
