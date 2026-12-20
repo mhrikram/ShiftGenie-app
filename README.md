@@ -50,6 +50,17 @@ The release APK is signed with the **debug keystore** so it installs without
 a Play Store keystore. It is **NOT Play-Store signed** — a release keystore
 + `.aab` are needed for Play Store publishing.
 
+**Signing (v1.0.3):** one fixed debug keystore is committed as
+`app/debug.keystore` (standard Android debug/test key, storepass/keypass
+`android`, alias `androiddebugkey`). It is NOT a production secret and must
+never be used for Play Store signing. It exists so every build shares the
+same signature: earlier builds generated a fresh keystore on every CI run,
+so v1.0.0 / v1.0.1 / v1.0.2 all had different signatures and Android
+refused to install an update over the previous version ("App not
+installed"). v1.0.3 has a new signature, so it must be installed fresh
+after uninstalling the old app — this is the last time that is needed;
+all builds from v1.0.3 on share this keystore and update in place.
+
 - Package: `com.shiftgenie.app`
-- Version: 1.0.0 (versionCode 1)
+- Version: 1.0.3 (versionCode 4)
 - Permissions: INTERNET, ACCESS_NETWORK_STATE, CAMERA, READ_MEDIA_IMAGES only.
