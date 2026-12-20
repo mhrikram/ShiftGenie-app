@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ShiftGenie" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">@color/navy</item>
+        <item name="colorPrimaryDark">@color/navy</item>
+        <item name="colorAccent">@color/orange</item>
+        <item name="android:windowBackground">@color/white</item>
+    </style>
+
+    <!-- Splash: navy background; the system splash icon is the launcher icon
+         (navy tile + orange clock). Shown while the WebView loads. -->
+    <style name="Theme.ShiftGenie.Splash" parent="Theme.ShiftGenie">
+        <item name="android:windowSplashScreenBackground">@color/splash_navy</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenAnimationDuration">800</item>
+    </style>
+</resources>
