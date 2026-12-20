@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- WebView on top (weight 1), error screen (weight 1, hidden unless the
      site fails to load), ONE ad slot fixed at the BOTTOM below it.
-     The ad slot never overlays the site, so login / buttons stay tappable. -->
+     The ad slot never overlays the site, so login / buttons stay tappable.
+     v1.0.2: the ad slot is ALWAYS visible with a FIXED 50dp height and a
+     placeholder ("Advertisement") so the owner can SEE the space even when
+     no ad fills. v1.0.1 hid the whole slot (visibility=gone) until an ad
+     loaded, so a failed load looked like no ad space at all. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:ads="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -22,8 +26,7 @@
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <!-- Shown instead of the WebView when shiftgenie.sunglobe.co.uk fails
-         to load (no internet / server error) — v1.0.1. The v1.0.0 app just
-         sat on a blank dead screen in that case. -->
+         to load (no internet / server error) — v1.0.1. -->
     <LinearLayout
         android:id="@+id/errorView"
         android:layout_width="match_parent"
@@ -64,19 +67,34 @@
 
     <!-- Single bottom banner slot: holds EITHER the AdMob banner OR the
          Meta Audience Network banner (fallback), never both at once.
-         Hidden entirely while no ad has loaded, so the WebView gets full height. -->
+         ALWAYS visible, fixed 50dp (banner height). The placeholder sits
+         behind the ad views in the FrameLayout, so it shows through while
+         an ad is loading / when no ad fills, and is hidden once an ad
+         actually loads. -->
     <FrameLayout
         android:id="@+id/adContainer"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/white"
-        android:visibility="gone">
+        android:layout_height="50dp"
+        android:background="@color/ad_slot_bg"
+        android:visibility="visible">
+
+        <TextView
+            android:id="@+id/adPlaceholder"
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:gravity="center"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:text="Advertisement"
+            android:textColor="@color/ad_text"
+            android:textSize="11sp"
+            android:maxLines="2" />
 
         <com.google.android.gms.ads.AdView
             android:id="@+id/admobBanner"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:visibility="gone"
+            android:layout_height="50dp"
+            android:visibility="visible"
             ads:adSize="BANNER"
             ads:adUnitId="ca-app-pub-3940256099942544/6300978111" />
     </FrameLayout>
