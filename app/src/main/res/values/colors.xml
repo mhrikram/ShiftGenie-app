@@ -7,4 +7,7 @@
     <color name="white">#FFFFFF</color>
     <color name="splash_navy">#16283F</color>
     <color name="background_light">#F1F5F9</color>
+    <!-- v1.0.2: always-visible bottom ad slot background / placeholder text. -->
+    <color name="ad_slot_bg">#E8EAED</color>
+    <color name="ad_text">#6B7280</color>
 </resources>
