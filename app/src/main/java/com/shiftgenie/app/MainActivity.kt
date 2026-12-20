@@ -92,6 +92,34 @@ import java.util.Locale
  *     Meta <error>") so the exact error can be screenshotted/diagnosed.
  *     Diagnostic text is for this test build only.
  *
+ * v1.0.4 fixes (v1.0.3 opened fine and the slot showed, but the slot
+ *  only ever showed "Ad not loaded: AdMob not tried, Meta 1001: No fill"):
+ *  1. DOUBLE-SET BUG (confirmed against Google's official BaseAdView
+ *     reference: setAdUnitId() throws IllegalStateException "If the ad
+ *     unit ID was already set"). activity_main.xml set ads:adUnitId AND
+ *     loadAdMobBanner() called admobBanner.adUnitId = ... again. XML
+ *     inflation already sets the ID, so the second set threw BEFORE
+ *     loadAd() was ever called; startAdMobLoad()'s catch fell through
+ *     to Meta, lastAdMobError was never set ("not tried"), and AdMob
+ *     was never attempted. Fix: the ad unit ID is now set in EXACTLY
+ *     ONE place — MainActivity.kt's ADMOB_BANNER_UNIT_ID, guarded by
+ *     an isNullOrEmpty() check; ads:adUnitId was REMOVED from the XML.
+ *  2. TRUTHFUL ERRORS: every exception from setAdUnitId/loadAd now
+ *     sets lastAdMobError ("load exception: <message>") before falling
+ *     back to Meta, so the diagnostic can never again say "not tried"
+ *     when a load was attempted and threw.
+ *  3. META TEST MODE (Meta 1001 No fill): placement
+ *     123456789012345_123456789012345 was only an example ID, not a
+ *     test placement that fills. Now uses Meta's published sample
+ *     banner test placement with Meta's documented test prefix
+ *     "IMG_16_9_APP_INSTALL#" (forces a test creative without
+ *     registering a device). No AdSettings test-mode API was guessed:
+ *     addTestDevice() needs the device's hash from logcat, which is
+ *     not available here. Audience Network is bidding-only since 2021,
+ *     so AdMob is the network that must fill; Meta stays fallback only.
+ *  4. TAP-TO-RETRY: tapping the ad slot (when no ad is loaded) retries
+ *     the AdMob load once, without restarting the app.
+ *
  * ADS — SWAP THESE THREE IDs LATER (user will send the real ones):
  *   1. AdMob App ID      -> AndroidManifest.xml  (meta-data APPLICATION_ID)
  *   2. ADMOB_BANNER_UNIT_ID below  -> real AdMob banner unit ID
@@ -105,9 +133,18 @@ class MainActivity : AppCompatActivity() {
 
         // --- AD IDS: TEST ONLY. Replace with the real IDs when the owner sends them. ---
         // AdMob banner unit ID (the App ID lives in AndroidManifest.xml).
+        // SINGLE SOURCE OF TRUTH (v1.0.4): the XML must NOT also carry
+        // ads:adUnitId — setAdUnitId() throws if the ID was already set.
         const val ADMOB_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111" // Google test banner
-        // Meta Audience Network banner placement ID (Meta's documented test placement).
-        const val META_PLACEMENT_ID = "123456789012345_123456789012345" // Meta test placement
+        // Meta Audience Network banner placement ID — TEST ONLY.
+        // v1.0.4: Meta's published sample banner test placement, with
+        // Meta's documented "IMG_16_9_APP_INSTALL#" test prefix, which
+        // forces the SDK to return a test creative without registering a
+        // test device. The old "123456789012345_..." ID was only an
+        // example ID and never filled (Meta 1001 No fill). Replace with
+        // the real placement ID (WITHOUT the prefix) when the owner
+        // sends it.
+        const val META_PLACEMENT_ID = "IMG_16_9_APP_INSTALL#2312433698835503_2964944860251047"
     }
 
     private lateinit var webView: WebView
@@ -133,6 +170,9 @@ class MainActivity : AppCompatActivity() {
     private var admobRetryCount = 0
     private var lastAdMobError: String? = null
     private var lastMetaError: String? = null
+    // v1.0.4: true once either network has actually shown an ad. Drives
+    // tap-to-retry (only retries while no ad is loaded).
+    private var adLoaded = false
     // True while the current main-frame load has failed (drives the retry screen).
     private var loadFailed = false
 
@@ -156,6 +196,15 @@ class MainActivity : AppCompatActivity() {
             adContainer = findViewById(R.id.adContainer)
             admobBanner = findViewById(R.id.admobBanner)
             adPlaceholder = findViewById(R.id.adPlaceholder)
+
+            // v1.0.4: tap the ad slot to retry loading an ad (only while
+            // no ad is loaded — taps on a loaded ad go to the ad itself).
+            // The AdView is GONE while no ad is loaded, so taps reach
+            // the placeholder/container; once an ad loads the placeholder
+            // is GONE and the ad handles its own taps.
+            val retryTap = View.OnClickListener { retryAdsFromTap() }
+            adContainer.setOnClickListener(retryTap)
+            adPlaceholder.setOnClickListener(retryTap)
 
             setupWebView()
             swipeRefresh.setOnRefreshListener {
@@ -415,8 +464,9 @@ class MainActivity : AppCompatActivity() {
 
     // ------------------------------------------------------------------ Ads
     // ONE bottom banner slot. AdMob loads first; if it fails, Meta Audience
-    // Network loads into the SAME slot. Never two banners at once, and the
-    // slot stays hidden (WebView full height) if neither network loads.
+    // Network loads into the SAME slot. Never two banners at once. Since
+    // v1.0.2 the slot is NEVER hidden: while no ad fills it shows the
+    // "Advertisement" placeholder / diagnostic text instead.
     //
     // v1.0.1: initialisation is LAZY and off the launch path. v1.0.0 called
     // MobileAds.initialize + AudienceNetworkAds.initialize synchronously in
@@ -461,12 +511,42 @@ class MainActivity : AppCompatActivity() {
         admobLoadStarted = true
         try {
             loadAdMobBanner()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // v1.0.4: a throw here must be recorded, never swallowed —
+            // v1.0.3's swallowed throw is exactly why the slot said
+            // "AdMob not tried" while AdMob had been attempted and thrown.
+            lastAdMobError = "load exception: ${e.message ?: e.javaClass.simpleName}"
             try {
                 loadMetaBanner()
             } catch (_: Exception) {
                 showAdDiagnostic()
             }
+        }
+    }
+
+    // v1.0.4: tap-to-retry. Tapping the slot while no ad is loaded resets
+    // the ad state and tries AdMob again — no app restart needed. Does
+    // nothing once an ad is loaded (taps then belong to the ad).
+    private fun retryAdsFromTap() {
+        if (adLoaded) return
+        try {
+            metaBanner?.let {
+                try { adContainer.removeView(it) } catch (_: Exception) {}
+                try { it.destroy() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+        }
+        metaBanner = null
+        admobLoadStarted = false
+        admobRetryCount = 0
+        lastAdMobError = null
+        lastMetaError = null
+        adLoaded = false
+        showAdPlaceholder("Advertisement \u2014 loading\u2026")
+        if (!adsInitialized) {
+            initAdsOnce()
+        } else {
+            startAdMobLoad()
         }
     }
 
@@ -498,9 +578,23 @@ class MainActivity : AppCompatActivity() {
         adContainer.visibility = View.VISIBLE
         admobBanner.visibility = View.VISIBLE
         showAdPlaceholder("Advertisement \u2014 loading\u2026")
-        admobBanner.adUnitId = ADMOB_BANNER_UNIT_ID
+        // v1.0.4: set the ad unit ID EXACTLY ONCE. The XML no longer sets
+        // it (see activity_main.xml). Guarded anyway: if this function
+        // runs again (tap-to-retry), a second setAdUnitId() call would
+        // throw IllegalStateException ("ad unit ID was already set").
+        try {
+            if (admobBanner.adUnitId.isNullOrEmpty()) {
+                admobBanner.adUnitId = ADMOB_BANNER_UNIT_ID
+            }
+        } catch (e: Exception) {
+            lastAdMobError = "load exception: ${e.message ?: e.javaClass.simpleName}"
+            admobBanner.visibility = View.GONE
+            loadMetaBanner()
+            return
+        }
         admobBanner.adListener = object : AdMobListener() {
             override fun onAdLoaded() {
+                adLoaded = true
                 try {
                     val oldMeta = metaBanner
                     metaBanner = null
@@ -516,6 +610,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onAdFailedToLoad(error: LoadAdError) {
+                adLoaded = false
                 lastAdMobError = "${error.code}: ${error.message}"
                 admobBanner.visibility = View.GONE
                 // Retry up to 3 times, a few seconds apart, before Meta.
@@ -525,7 +620,8 @@ class MainActivity : AppCompatActivity() {
                     mainHandler.postDelayed({
                         try {
                             admobBanner.loadAd(AdRequest.Builder().build())
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
+                            lastAdMobError = "retry exception: ${e.message ?: e.javaClass.simpleName}"
                             loadMetaBanner()
                         }
                     }, 3000)
@@ -536,7 +632,9 @@ class MainActivity : AppCompatActivity() {
         }
         try {
             admobBanner.loadAd(AdRequest.Builder().build())
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            lastAdMobError = "load exception: ${e.message ?: e.javaClass.simpleName}"
+            admobBanner.visibility = View.GONE
             loadMetaBanner()
         }
     }
@@ -550,12 +648,14 @@ class MainActivity : AppCompatActivity() {
             // must be passed via buildLoadAdConfig().withAdListener(...).
             val listener = object : AdListener {
                 override fun onAdLoaded(ad: Ad) {
+                    adLoaded = true
                     if (::admobBanner.isInitialized) admobBanner.visibility = View.GONE
                     adContainer.visibility = View.VISIBLE
                     if (::adPlaceholder.isInitialized) adPlaceholder.visibility = View.GONE
                 }
 
                 override fun onError(ad: Ad?, error: AdError?) {
+                    adLoaded = false
                     lastMetaError = if (error != null) {
                         "${error.errorCode}: ${error.errorMessage}"
                     } else {
@@ -580,8 +680,8 @@ class MainActivity : AppCompatActivity() {
             adContainer.removeView(meta)
             adContainer.addView(meta)
             meta.loadAd(meta.buildLoadAdConfig().withAdListener(listener).build())
-        } catch (_: Exception) {
-            lastMetaError = "init/load exception"
+        } catch (e: Exception) {
+            lastMetaError = "init/load exception: ${e.message ?: e.javaClass.simpleName}"
             showAdDiagnostic()
         }
     }
