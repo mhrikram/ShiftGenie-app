@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- WebView on top (weight 1), ONE ad slot fixed at the BOTTOM below it.
+<!-- WebView on top (weight 1), error screen (weight 1, hidden unless the
+     site fails to load), ONE ad slot fixed at the BOTTOM below it.
      The ad slot never overlays the site, so login / buttons stay tappable. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:ads="http://schemas.android.com/apk/res-auto"
@@ -19,6 +20,47 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+
+    <!-- Shown instead of the WebView when shiftgenie.sunglobe.co.uk fails
+         to load (no internet / server error) — v1.0.1. The v1.0.0 app just
+         sat on a blank dead screen in that case. -->
+    <LinearLayout
+        android:id="@+id/errorView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/white"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Couldn't load ShiftGenie"
+            android:textColor="@color/navy"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:text="Check your internet connection and try again."
+            android:textColor="@color/navy"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/retryButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="@color/orange"
+            android:text="Retry"
+            android:textColor="@color/white" />
+    </LinearLayout>
 
     <!-- Single bottom banner slot: holds EITHER the AdMob banner OR the
          Meta Audience Network banner (fallback), never both at once.
